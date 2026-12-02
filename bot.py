@@ -1,18 +1,19 @@
+import os
 import io
 import asyncio
 import torch
 import torch.nn as nn
 from torchvision import transforms
 from PIL import Image
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.types import Message
 from aiogram.filters import CommandStart
 
-# @BotFather den alınǵan tokenni usı jerge jazıń
-BOT_TOKEN = "9106867897:AAHcJoXNdpu8Nr-XdgBPEMo0EuIpkmCLsTE"
+BOT_TOKEN = os.getenv("BOT_TOKEN", "BOT_TOKENINGIZDI_USI_JERGE_QOYIN")
 
-# 1. CNN Model arxitekturası
-class SimpleCNN(nn.Module):
+# 1. 128x128 CNN Model arxitekturası
+class SimpleCNN128(nn.Module):
     def __init__(self, num_classes):
         super().__init__()
         self.features = nn.Sequential(
@@ -34,6 +35,11 @@ class SimpleCNN(nn.Module):
             nn.Conv2d(128, 256, kernel_size=3, padding=1),
             nn.BatchNorm2d(256),
             nn.ReLU(),
+            nn.MaxPool2d(2, 2),
+
+            nn.Conv2d(256, 256, kernel_size=3, padding=1),
+            nn.BatchNorm2d(256),
+            nn.ReLU(),
             nn.MaxPool2d(2, 2)
         )
         self.classifier = nn.Sequential(
@@ -51,13 +57,12 @@ class SimpleCNN(nn.Module):
 checkpoint = torch.load("asl_cnn_model.pt", map_location="cpu", weights_only=True)
 CLASSES = checkpoint["classes"]
 
-model = SimpleCNN(len(CLASSES))
+model = SimpleCNN128(len(CLASSES))
 model.load_state_dict(checkpoint["model_state"])
 model.eval()
 
-# 3. Súwretti tayarlaw hám boljaw
 transform = transforms.Compose([
-    transforms.Resize((64, 64)),
+    transforms.Resize((128, 128)),
     transforms.ToTensor(),
     transforms.Normalize((0.5, 0.5, 0.5), (0.5, 0.5, 0.5))
 ])
@@ -69,15 +74,14 @@ def predict_sign(image: Image.Image):
         idx = probs.argmax().item()
     return CLASSES[idx], round(probs[idx].item() * 100, 2)
 
-# 4. Telegram Bot bólimi
+# 3. Telegram Bot
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
 @dp.message(CommandStart())
 async def start_cmd(message: Message):
     await message.answer(
-        f"Sálem! 👋 Maǵan ASL alifbosınıń 5 statik ishorası (<b>{', '.join(CLASSES)}</b>) súwretin jiberiń.\n"
-        f"<i>Másláhát: qoldı bir tegis fonda jaqınnan túsirip jiberiń.</i>",
+        f"Sálem! 👋 Maǵan ASL alifbosınıń 5 statik ishorası (<b>{', '.join(CLASSES)}</b>) súwretin jiberiń.",
         parse_mode="HTML"
     )
 
@@ -96,8 +100,23 @@ async def handle_photo(message: Message):
         parse_mode="HTML"
     )
 
+# 4. Render Web Server
+async def health_check(request):
+    return web.Response(text="ASL Bot is running!")
+
+async def start_web_server():
+    app = web.Application()
+    app.router.add_get("/", health_check)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    port = int(os.getenv("PORT", 10000))
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+
 async def main():
-    print("ASL CNN Bot iske tústi...")
+    await start_web_server()
+    print("ASL 128x128 CNN Bot iske tústi...")
+    await bot.delete_webhook(drop_pending_updates=True)
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
